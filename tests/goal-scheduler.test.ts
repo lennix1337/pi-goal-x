@@ -1001,7 +1001,10 @@ test("a claim never dispatches when the budget is exhausted between its first re
 	assert.equal(exhausted, true);
 	assert.equal(h.core.state.goal?.scheduler?.used, 0, "no allowance was spent");
 	assert.equal(h.core.state.goal?.scheduler?.dispatch, undefined, "nothing was dispatched");
-	assert.notEqual(h.core.state.goal?.status, "active");
+	assert.equal(h.core.state.goal?.status, "budget_limited");
+	const types = ledgerTypes(h);
+	assert.equal(types.filter(type => type === "goal_budget_limited").length, 1);
+	assert.equal(types.filter(type => type === "goal_paused").length, 0);
 });
 
 test("a failed flush before the budget transition leaves the goal active and writes nothing", async t => {

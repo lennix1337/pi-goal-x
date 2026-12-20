@@ -346,6 +346,8 @@ export class GoalScheduler {
 		} catch (error) {
 			const current = this.core.state.goal?.scheduler;
 			if (current && (current.owner !== this.owner(ctx) || current.generation !== generation)) return null;
+			const goal = this.core.state.goal;
+			if (goal?.status === "active" && goal.autoContinue && budgetReached(goal)) { this.safe(ctx, () => this.budgetLimited(ctx, generation)); return null; }
 			this.safe(ctx, () => this.pause(ctx, `Goal wake stopped: ${error instanceof Error ? error.message : String(error)}`));
 			return null;
 		}
