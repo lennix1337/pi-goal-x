@@ -35,6 +35,10 @@ The operator asked that a goal accept whichever model executes it: an audit had 
 
 Fork commit `11f2076` finishes the agent-resumed-goal request above: a blocked goal kept no `update_goal`, so the agent could not resume it once the blocker cleared; it now keeps the tool, and `get_goal` names `/goal-clear`. The gate failed on CI runs 40694115905 (`11f2076`) and 40732956979 (`848d7ce`); all tests passed in both. Semantic counts are unchanged in all 24 fixtures, and only two fixtures drifted: `blocked-goal` gained the `update_goal` schema (+1,750 characters) and its guidance (+726), +619 tokens; `get-goal-default-and-verbose` gained the `/goal-clear` hint (+72 characters, +18 tokens). Estimated tokens over the 24 fixtures went from 78,164 to 78,801 (+0.8%). The growth applies only to blocked goals and is intentional.
 
+### 2026-12-20 refresh (fork: the blocker Oracle judges whether the block is real)
+
+The operator asked that a goal stop auto-continuing only when an adviser confirms the block is real, since most claimed blocks have an alternative path, and that the adviser follow per-goal operator rules (for example "always proceed"). The blocker Oracle prompt gained two lines: return `needs_human` only when every path needs something only a human holds, and follow blocker rules written in the objective or verification contract. Only the `oracle-consultation` fixture moves: its child request grows 4528 to 4880 chars (+352); every parent-session fixture is unchanged. Baseline re-measured with `npm run context:measure`.
+
 ## Delivery
 
 Changes are recorded on `codex/runtime-token-optimization` in three local commits: measurement corrections (`882178a`), runtime improvements (`b3e6364`), then model-facing changes and final evidence. The runtime-only staged tree was independently extracted and passed TypeScript, its full test suite, and a freshly captured context gate before committing, so that phase can be inspected or reverted separately. The final acceptance gate passes: 38.0% lower active-workflow extension context; 100k-event activity p50 12.203 → 0.010 ms; cold rebuild p50 68.135 → 64.959 ms. No changes were pushed remotely.

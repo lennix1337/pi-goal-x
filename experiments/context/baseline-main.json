@@ -1,6 +1,6 @@
 {
   "generatedAtCommit": "main",
-  "measuredAt": "2026-10-29",
+  "measuredAt": "2026-12-20",
   "fixtures": [
     {
       "fixture": "active-regular-10-tasks",
@@ -511,9 +511,9 @@
       "breakdown": {
         "sdkGuidanceChars": 1546,
         "hostToolSchemaChars": 2555,
-        "childRequestChars": 4528,
+        "childRequestChars": 4880,
         "extensionMessageChars": 3045,
-        "extensionAttributableChars": 13243,
+        "extensionAttributableChars": 13595,
         "baseSystemChars": 4076,
         "extensionSystemChars": 0,
         "goalStateChars": 2172,
@@ -870,8 +870,8 @@
   "totals": {
     "totalSerializedChars": 315165,
     "estimatedTokens": 78801,
-    "childRequestChars": 15664,
-    "combinedSerializedChars": 330829,
-    "extensionAttributableChars": 200360
+    "childRequestChars": 16016,
+    "combinedSerializedChars": 331181,
+    "extensionAttributableChars": 200712
   }
 }
