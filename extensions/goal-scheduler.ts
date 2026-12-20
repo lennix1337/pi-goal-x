@@ -326,7 +326,7 @@ export class GoalScheduler {
 			let result: Record<string, unknown> | null = null;
 			this.update(ctx, (s, g) => {
 				if (s.generation !== generation) throw new Error("Scheduling generation changed.");
-				if (g.status !== "active" || !g.autoContinue || !this.available(ctx, s, g)) throw new Error(this.allowanceReason(ctx));
+				if (g.status !== "active" || !g.autoContinue || budgetReached(g) || !this.available(ctx, s, g)) throw new Error(this.allowanceReason(ctx));
 				if (s.wait && Date.now() >= s.wait.deadline) throw new Error("Wait deadline reached.");
 				if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) this.implicitReady(s);
 				let kind = s.phase === "ready" && s.decision?.kind === "ready" ? s.decision.purpose : undefined;
