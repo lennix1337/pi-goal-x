@@ -267,3 +267,11 @@ describe("armed Oracle advice marker", () => {
 		}
 	});
 });
+
+describe("blocker Oracle prompt", () => {
+	it("asks for a verdict on whether the blocker is real and defers to operator rules in the goal", () => {
+		const prompt = buildBlockerOraclePrompt({ goal: goal(), reason: "CI is red.", attemptedActions: ["reran once"], recentEvidence: "" });
+		assert.match(prompt, /needs_human only when/);
+		assert.match(prompt, /operator.*objective or verification contract/i);
+	});
+});

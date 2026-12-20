@@ -132,6 +132,8 @@ export function buildBlockerOraclePrompt(args: {
 		"You are a read-only blocker adviser.",
 		"Find concrete alternative paths. Do not mutate files.",
 		"Do not mark the goal complete or blocked.",
+		"Judge whether the blocker is real. Choose needs_human only when every path needs something only a human holds (a login, a payment, an approval, a product decision); otherwise choose actionable and give the next concrete step.",
+		"Follow any rule the operator wrote about blockers in the objective or verification contract, such as always continuing.",
 		"Return advice only through submit_goal_oracle_advice.",
 		"",
 		"<objective>",
