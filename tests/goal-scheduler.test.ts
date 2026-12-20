@@ -926,3 +926,38 @@ test("malformed persisted allowance fails closed, null and absence remain distin
  assert.equal(normalizeGoalRecord({...goal, maxAutonomousRuns: null})?.maxAutonomousRuns, null);
  assert.equal(normalizeGoalRecord(goal)?.maxAutonomousRuns, undefined);
 });
+
+for (const phase of ["ready", "waiting"] as const) {
+	test(`scheduling a goal whose token budget is reached ends budget_limited, not paused (${phase})`, async t => {
+		const h = await fixture(t, 5);
+		h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, tokenBudget: 100, usage: { ...g.usage, tokensUsed: 100 },
+			scheduler: { ...newGoalScheduler("owner"), phase,
+				...(phase === "ready"
+					? { decision: { kind: "ready", purpose: "ready" } }
+					: { wait: { id: "wait-id", token: "wait-token", reason: "Await fixture job", deadline: Date.now() + 10_000, signalled: false, remainingChecks: 2 } }) } }) });
+		h.core.scheduler.schedule(h.ctx);
+		const goal = h.core.state.goal!;
+		assert.equal(goal.status, "budget_limited");
+		assert.equal(goal.scheduler?.phase, "idle");
+		assert.equal(goal.scheduler?.decision, undefined);
+		assert.equal(goal.scheduler?.wait, undefined);
+		const events = readFileSync(goalLedgerPath(h.ctx), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+		assert.equal(events.filter(e => e.type === "goal_budget_limited").length, 1);
+		assert.equal(events.filter(e => e.type === "goal_paused").length, 0);
+		assert.equal(h.sent.length, 0);
+	});
+}
+
+test("a claim that finds the token budget reached ends budget_limited, not paused", async t => {
+	const h = await fixture(t, 5);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, tokenBudget: 100, usage: { ...g.usage, tokensUsed: 10 },
+		scheduler: { ...newGoalScheduler("owner"), phase: "ready", decision: { kind: "ready", purpose: "ready" } } }) });
+	h.core.scheduler.schedule(h.ctx);
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, usage: { ...g.usage, tokensUsed: 100 } }) });
+	assert.equal(h.core.scheduler.claim(h.ctx), null);
+	assert.equal(h.core.state.goal?.status, "budget_limited");
+	const events = readFileSync(goalLedgerPath(h.ctx), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+	assert.equal(events.filter(e => e.type === "goal_budget_limited").length, 1);
+	assert.equal(events.filter(e => e.type === "goal_paused").length, 0);
+});

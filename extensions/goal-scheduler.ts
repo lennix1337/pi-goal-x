@@ -82,6 +82,15 @@ export class GoalScheduler {
 		this.core.clearActiveAccounting();
 		ctx.ui.notify(reason, "warning");
 	}
+	/** Token budget exhausted: the shared core transition, after the scheduler's own timer and ownership cleanup. */
+	private budgetLimited(ctx: ExtensionContext): void {
+		this.cancelTimer();
+		const goal = this.core.state.goal;
+		if (goal?.scheduler && goal.scheduler.owner !== this.owner(ctx)) throw new Error("Scheduling ownership changed; no budget stop was applied.");
+		const error = this.core.goalService.flushForAudit(ctx);
+		if (error || this.core.goalService.isTurnBuffered()) throw new Error(error || "Goal changes have not reached disk.");
+		if (this.core.markBudgetLimited(ctx)) ctx.ui.notify("Goal token budget exhausted.", "warning");
+	}
 	private allowanceReason(ctx: ExtensionContext): string {
 		return this.limit(ctx) === 0 ? "Automatic continuation disabled by maxAutonomousRuns=0. Change the per-goal allowance with /goal-tweak (or inherited limits in /goal-settings), then use /goal-resume." : "Autonomous-run allowance exhausted. Use /goal-tweak to increase or remove this goal's allowance, or /goal-resume to renew.";
 	}
@@ -284,7 +293,7 @@ export class GoalScheduler {
 				s = this.update(ctx, state => this.implicitReady(state)).scheduler!;
 			}
 			if (!["ready", "waiting"].includes(s.phase)) return;
-			if (budgetReached(g)) { this.pause(ctx, "Goal token budget exhausted."); return; }
+			if (budgetReached(g)) { this.budgetLimited(ctx); return; }
 			if (!this.available(ctx, s)) { this.pause(ctx, this.allowanceReason(ctx)); return; }
 			if (s.wait && Date.now() >= s.wait.deadline) { this.pause(ctx, "Wait deadline reached."); return; }
 			if (s.phase === "waiting" && s.wait) {
@@ -305,11 +314,19 @@ export class GoalScheduler {
 		if (!generation) return null;
 		this.armedGeneration = undefined;
 		invalidateGoalSettingsCache();
+		let exhausted = false;
+		this.safe(ctx, () => {
+			this.core.reconcileFocusedGoalFromDisk(ctx);
+			const current = this.core.state.goal;
+			exhausted = current?.status === "active" && current.autoContinue && budgetReached(current);
+			if (exhausted) this.budgetLimited(ctx);
+		});
+		if (exhausted) return null;
 		try {
 			let result: Record<string, unknown> | null = null;
 			this.update(ctx, (s, g) => {
 				if (s.generation !== generation) throw new Error("Scheduling generation changed.");
-				if (g.status !== "active" || !g.autoContinue || budgetReached(g) || !this.available(ctx, s, g)) throw new Error(this.allowanceReason(ctx));
+				if (g.status !== "active" || !g.autoContinue || !this.available(ctx, s, g)) throw new Error(this.allowanceReason(ctx));
 				if (s.wait && Date.now() >= s.wait.deadline) throw new Error("Wait deadline reached.");
 				if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) this.implicitReady(s);
 				let kind = s.phase === "ready" && s.decision?.kind === "ready" ? s.decision.purpose : undefined;
