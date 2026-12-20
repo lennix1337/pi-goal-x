@@ -82,6 +82,16 @@ export class GoalScheduler {
 		this.core.clearActiveAccounting();
 		ctx.ui.notify(reason, "warning");
 	}
+	/** Token budget exhausted: the shared core transition, then the scheduler timer is dropped. */
+	private budgetLimited(ctx: ExtensionContext, expectedGeneration?: string): void {
+		const goal = this.core.state.goal;
+		if (goal?.scheduler && goal.scheduler.owner !== this.owner(ctx)) throw new Error("Scheduling ownership changed; no budget stop was applied.");
+		const error = this.core.goalService.flushForAudit(ctx);
+		if (error || this.core.goalService.isTurnBuffered()) throw new Error(error || "Goal changes have not reached disk.");
+		if (!this.core.markBudgetLimited(ctx, expectedGeneration)) return;
+		this.cancelTimer();
+		ctx.ui.notify("Goal token budget exhausted.", "warning");
+	}
 	private allowanceReason(ctx: ExtensionContext): string {
 		return this.limit(ctx) === 0 ? "Automatic continuation disabled by maxAutonomousRuns=0. Change the per-goal allowance with /goal-tweak (or inherited limits in /goal-settings), then use /goal-resume." : "Autonomous-run allowance exhausted. Use /goal-tweak to increase or remove this goal's allowance, or /goal-resume to renew.";
 	}
@@ -284,7 +294,7 @@ export class GoalScheduler {
 				s = this.update(ctx, state => this.implicitReady(state)).scheduler!;
 			}
 			if (!["ready", "waiting"].includes(s.phase)) return;
-			if (budgetReached(g)) { this.pause(ctx, "Goal token budget exhausted."); return; }
+			if (budgetReached(g)) { this.budgetLimited(ctx); return; }
 			if (!this.available(ctx, s)) { this.pause(ctx, this.allowanceReason(ctx)); return; }
 			if (s.wait && Date.now() >= s.wait.deadline) { this.pause(ctx, "Wait deadline reached."); return; }
 			if (s.phase === "waiting" && s.wait) {
@@ -305,6 +315,14 @@ export class GoalScheduler {
 		if (!generation) return null;
 		this.armedGeneration = undefined;
 		invalidateGoalSettingsCache();
+		let exhausted = false;
+		this.safe(ctx, () => {
+			this.core.reconcileFocusedGoalFromDisk(ctx);
+			const current = this.core.state.goal;
+			exhausted = current?.status === "active" && current.autoContinue && budgetReached(current);
+			if (exhausted) this.budgetLimited(ctx, generation);
+		});
+		if (exhausted) return null;
 		try {
 			let result: Record<string, unknown> | null = null;
 			this.update(ctx, (s, g) => {
@@ -328,6 +346,8 @@ export class GoalScheduler {
 		} catch (error) {
 			const current = this.core.state.goal?.scheduler;
 			if (current && (current.owner !== this.owner(ctx) || current.generation !== generation)) return null;
+			const goal = this.core.state.goal;
+			if (goal?.status === "active" && goal.autoContinue && budgetReached(goal)) { this.safe(ctx, () => this.budgetLimited(ctx, generation)); return null; }
 			this.safe(ctx, () => this.pause(ctx, `Goal wake stopped: ${error instanceof Error ? error.message : String(error)}`));
 			return null;
 		}

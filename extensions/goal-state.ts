@@ -1,5 +1,6 @@
 import { newGoalRunLimit, formatRunLimit, effectiveRunLimit } from "./goal-run-budget.ts";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { goalStorageContext, goalStorageRoot } from "./storage/goal-root.ts";
 import { type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FOCUS_ENTRY, STATE_ENTRY, GOAL_EVENT_ENTRY, goalDetails } from "./goal-format.ts";
@@ -104,6 +105,8 @@ export interface GoalCore {
 	clearContinuationTimer(): void;
 	clearContinuationState(resetNetworkErrorBackoff?: boolean): void;
 	clearActiveAccounting(): void;
+	/** Move the focused active goal to budget_limited; false when the write was refused. */
+	markBudgetLimited(ctx: ExtensionContext, expectedGeneration?: string): boolean;
 	advanceTurnSeq(): void;
 	currentTurnStoppedGoalId(): string | null;
 	isActionableContinuationGoal(goalId: string | null | undefined): goalId is string;
@@ -468,25 +471,40 @@ export function createGoalCore(
 			}
 		}
 
-		if (budgetGoal && budgetGoal.status === "active" && typeof budgetGoal.tokenBudget === "number" && budgetReached(budgetGoal)) {
-			const transition = goalService.apply(ctx, {
+		if (budgetGoal && budgetGoal.status === "active" && typeof budgetGoal.tokenBudget === "number" && budgetReached(budgetGoal)) markBudgetLimited(ctx);
+	}
+
+	function markBudgetLimited(ctx: ExtensionContext, expectedGeneration?: string): boolean {
+		let staleGeneration = false;
+		let transition: ReturnType<typeof goalService.apply>;
+		try {
+			transition = goalService.apply(ctx, {
 				reconcile: false,
-				mutate: (g) => ({ ...g, status: "budget_limited" as const, updatedAt: nowIso() }),
+				mutate: (g) => {
+					if (expectedGeneration !== undefined && g.scheduler?.generation !== expectedGeneration) { staleGeneration = true; throw new Error("Scheduling generation changed."); }
+					return {
+						...g, status: "budget_limited" as const, updatedAt: nowIso(),
+						scheduler: g.scheduler ? { ...g.scheduler, generation: randomUUID(), phase: "idle", decision: undefined, dispatch: undefined, wait: undefined } : undefined,
+					};
+				},
 				ledger: (written) => [{
 					type: "goal_budget_limited",
 					goalId: written.id,
-					budget: budgetGoal.tokenBudget ?? 0,
+					budget: written.tokenBudget ?? 0,
 					tokensUsed: written.usage.tokensUsed,
 					at: written.updatedAt,
 				}],
 			});
-			if (transition.ok) {
-				runtime.armPostBudgetReminder();
-				runtime.clearContinuationState();
-				accounting.clear();
-				updateUI(ctx);
-			}
+		} catch (error) {
+			if (staleGeneration) return false;
+			throw error;
 		}
+		if (!transition.ok) return false;
+		runtime.armPostBudgetReminder();
+		runtime.clearContinuationState();
+		accounting.clear();
+		updateUI(ctx);
+		return true;
 	}
 
 	function syncGoalPromptFromDisk(ctx: ExtensionContext): boolean {
@@ -947,6 +965,7 @@ export function createGoalCore(
 		clearContinuationTimer,
 		clearContinuationState,
 		clearActiveAccounting,
+		markBudgetLimited,
 		advanceTurnSeq,
 		currentTurnStoppedGoalId,
 		isActionableContinuationGoal,
