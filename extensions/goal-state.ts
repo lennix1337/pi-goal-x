@@ -106,7 +106,7 @@ export interface GoalCore {
 	clearContinuationState(resetNetworkErrorBackoff?: boolean): void;
 	clearActiveAccounting(): void;
 	/** Move the focused active goal to budget_limited; false when the write was refused. */
-	markBudgetLimited(ctx: ExtensionContext): boolean;
+	markBudgetLimited(ctx: ExtensionContext, expectedGeneration?: string): boolean;
 	advanceTurnSeq(): void;
 	currentTurnStoppedGoalId(): string | null;
 	isActionableContinuationGoal(goalId: string | null | undefined): goalId is string;
@@ -474,21 +474,31 @@ export function createGoalCore(
 		if (budgetGoal && budgetGoal.status === "active" && typeof budgetGoal.tokenBudget === "number" && budgetReached(budgetGoal)) markBudgetLimited(ctx);
 	}
 
-	function markBudgetLimited(ctx: ExtensionContext): boolean {
-		const transition = goalService.apply(ctx, {
-			reconcile: false,
-			mutate: (g) => ({
-				...g, status: "budget_limited" as const, updatedAt: nowIso(),
-				scheduler: g.scheduler ? { ...g.scheduler, generation: randomUUID(), phase: "idle", decision: undefined, dispatch: undefined, wait: undefined } : undefined,
-			}),
-			ledger: (written) => [{
-				type: "goal_budget_limited",
-				goalId: written.id,
-				budget: written.tokenBudget ?? 0,
-				tokensUsed: written.usage.tokensUsed,
-				at: written.updatedAt,
-			}],
-		});
+	function markBudgetLimited(ctx: ExtensionContext, expectedGeneration?: string): boolean {
+		let staleGeneration = false;
+		let transition: ReturnType<typeof goalService.apply>;
+		try {
+			transition = goalService.apply(ctx, {
+				reconcile: false,
+				mutate: (g) => {
+					if (expectedGeneration !== undefined && g.scheduler?.generation !== expectedGeneration) { staleGeneration = true; throw new Error("Scheduling generation changed."); }
+					return {
+						...g, status: "budget_limited" as const, updatedAt: nowIso(),
+						scheduler: g.scheduler ? { ...g.scheduler, generation: randomUUID(), phase: "idle", decision: undefined, dispatch: undefined, wait: undefined } : undefined,
+					};
+				},
+				ledger: (written) => [{
+					type: "goal_budget_limited",
+					goalId: written.id,
+					budget: written.tokenBudget ?? 0,
+					tokensUsed: written.usage.tokensUsed,
+					at: written.updatedAt,
+				}],
+			});
+		} catch (error) {
+			if (staleGeneration) return false;
+			throw error;
+		}
 		if (!transition.ok) return false;
 		runtime.armPostBudgetReminder();
 		runtime.clearContinuationState();

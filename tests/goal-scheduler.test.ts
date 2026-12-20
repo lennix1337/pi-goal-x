@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -960,4 +960,56 @@ test("a claim that finds the token budget reached ends budget_limited, not pause
 	const events = readFileSync(goalLedgerPath(h.ctx), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 	assert.equal(events.filter(e => e.type === "goal_budget_limited").length, 1);
 	assert.equal(events.filter(e => e.type === "goal_paused").length, 0);
+});
+
+function ledgerTypes(h: { ctx: ExtensionContext }): string[] {
+	if (!existsSync(goalLedgerPath(h.ctx))) return [];
+	return readFileSync(goalLedgerPath(h.ctx), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line).type);
+}
+
+async function armedReadyGoal(t: TestContext) {
+	const h = await fixture(t, 5);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, tokenBudget: 100, usage: { ...g.usage, tokensUsed: 10 },
+		scheduler: { ...newGoalScheduler("owner"), phase: "ready", decision: { kind: "ready", purpose: "ready" } } }) });
+	h.core.scheduler.schedule(h.ctx);
+	return h;
+}
+
+test("a stale claim never moves a newer scheduling generation to budget_limited", async t => {
+	const h = await armedReadyGoal(t);
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, usage: { ...g.usage, tokensUsed: 100 },
+		scheduler: { ...g.scheduler!, generation: "newer-generation" } }) });
+	assert.equal(h.core.scheduler.claim(h.ctx), null);
+	assert.equal(h.core.state.goal?.status, "active");
+	assert.equal(h.core.state.goal?.scheduler?.generation, "newer-generation");
+	assert.deepEqual(ledgerTypes(h).filter(type => type === "goal_budget_limited" || type === "goal_paused"), []);
+});
+
+test("a claim never dispatches when the budget is exhausted between its first read and its write", async t => {
+	const h = await armedReadyGoal(t);
+	const flush = h.core.goalService.flushForAudit.bind(h.core.goalService);
+	let exhausted = false;
+	h.core.goalService.flushForAudit = ctx => {
+		if (!exhausted) {
+			exhausted = true;
+			h.core.goalService.apply(ctx, { reconcile: false, mutate: g => ({ ...g, usage: { ...g.usage, tokensUsed: 100 } }) });
+		}
+		return flush(ctx);
+	};
+	assert.equal(h.core.scheduler.claim(h.ctx), null);
+	assert.equal(exhausted, true);
+	assert.equal(h.core.state.goal?.scheduler?.used, 0, "no allowance was spent");
+	assert.equal(h.core.state.goal?.scheduler?.dispatch, undefined, "nothing was dispatched");
+	assert.notEqual(h.core.state.goal?.status, "active");
+});
+
+test("a failed flush before the budget transition leaves the goal active and writes nothing", async t => {
+	const h = await armedReadyGoal(t);
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, usage: { ...g.usage, tokensUsed: 100 } }) });
+	h.core.goalService.flushForAudit = () => "Goal storage is locked";
+	h.core.scheduler.schedule(h.ctx);
+	assert.equal(h.core.state.goal?.status, "active");
+	assert.deepEqual(ledgerTypes(h).filter(type => type === "goal_budget_limited" || type === "goal_paused"), []);
+	assert.ok(h.notifications.some(message => /storage is locked/.test(message)));
 });

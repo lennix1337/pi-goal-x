@@ -83,12 +83,12 @@ export class GoalScheduler {
 		ctx.ui.notify(reason, "warning");
 	}
 	/** Token budget exhausted: the shared core transition, then the scheduler timer is dropped. */
-	private budgetLimited(ctx: ExtensionContext): void {
+	private budgetLimited(ctx: ExtensionContext, expectedGeneration?: string): void {
 		const goal = this.core.state.goal;
 		if (goal?.scheduler && goal.scheduler.owner !== this.owner(ctx)) throw new Error("Scheduling ownership changed; no budget stop was applied.");
 		const error = this.core.goalService.flushForAudit(ctx);
 		if (error || this.core.goalService.isTurnBuffered()) throw new Error(error || "Goal changes have not reached disk.");
-		if (!this.core.markBudgetLimited(ctx)) return;
+		if (!this.core.markBudgetLimited(ctx, expectedGeneration)) return;
 		this.cancelTimer();
 		ctx.ui.notify("Goal token budget exhausted.", "warning");
 	}
@@ -320,7 +320,7 @@ export class GoalScheduler {
 			this.core.reconcileFocusedGoalFromDisk(ctx);
 			const current = this.core.state.goal;
 			exhausted = current?.status === "active" && current.autoContinue && budgetReached(current);
-			if (exhausted) this.budgetLimited(ctx);
+			if (exhausted) this.budgetLimited(ctx, generation);
 		});
 		if (exhausted) return null;
 		try {
