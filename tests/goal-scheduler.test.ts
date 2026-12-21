@@ -1016,3 +1016,33 @@ test("a failed flush before the budget transition leaves the goal active and wri
 	assert.deepEqual(ledgerTypes(h).filter(type => type === "goal_budget_limited" || type === "goal_paused"), []);
 	assert.ok(h.notifications.some(message => /storage is locked/.test(message)));
 });
+
+test("an old wait timer cannot stop a newer scheduling generation on budget", async t => {
+	const h = await fixture(t, 5);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	assert.equal(h.wait().terminate, true);
+	h.core.scheduler.settled(h.ctx);
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, tokenBudget: 100,
+		usage: { ...g.usage, tokensUsed: 100 },
+		scheduler: { ...newGoalScheduler("owner"), generation: "newer-generation", phase: "ready", decision: { kind: "ready", purpose: "ready" } } }) });
+	t.mock.timers.tick(1000);
+	assert.equal(h.core.state.goal?.status, "active");
+	assert.equal(h.core.state.goal?.scheduler?.generation, "newer-generation");
+	assert.deepEqual(ledgerTypes(h).filter(type => type === "goal_budget_limited" || type === "goal_paused"), []);
+	assert.equal(h.sent.length, 0);
+});
+
+test("scheduling cannot stop a newer generation installed during the budget flush", async t => {
+	const h = await armedReadyGoal(t);
+	h.core.goalService.apply(h.ctx, { mutate: g => ({ ...g, usage: { ...g.usage, tokensUsed: 100 } }) });
+	const flush = h.core.goalService.flushForAudit.bind(h.core.goalService);
+	h.core.goalService.flushForAudit = ctx => {
+		h.core.goalService.flushForAudit = flush;
+		h.core.goalService.apply(ctx, { reconcile: false, mutate: g => ({ ...g, scheduler: { ...g.scheduler!, generation: "newer-generation" } }) });
+		return flush(ctx);
+	};
+	h.core.scheduler.schedule(h.ctx);
+	assert.equal(h.core.state.goal?.status, "active");
+	assert.equal(h.core.state.goal?.scheduler?.generation, "newer-generation");
+	assert.deepEqual(ledgerTypes(h).filter(type => type === "goal_budget_limited" || type === "goal_paused"), []);
+});

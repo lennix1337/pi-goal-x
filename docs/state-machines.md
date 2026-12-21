@@ -78,10 +78,10 @@ normalize failure --> interrupted (used = MAX_SAFE_INTEGER)
 
 ## 3. Scheduler run flags (in memory)
 
-- `extensions/goal-scheduler.ts:13-19`: `timer`, `inRun`, `armedGeneration`, `declared`, `runGoalId`, `denied`, plus `ctx`/`unsubscribe`.
-- States actually used: idle; running; running with a saved decision (`declared`); settled with `declared` still readable by `settled()`; denied (a rejected checkpoint, sticky until the next `begin()`).
-- Events: `begin` (agent_start), `turn`, `message`, `settled` (agent_settled), `restore`, `shutdown`, `takeover`, `resume`.
-- Invariants: `armedGeneration` is consumed by exactly one `claim()`; `denied` blocks every tool call in `tool_call`; `settled()` never schedules when denied or when the focused goal changed during the run.
+- `GoalScheduler.wake`: `idle`, `waiting` with a timer, or `armed` for one claim. Both pending states name the goal and scheduling generation.
+- `transitionWake` accepts elapsed events only for the current timer and claims only from `armed`. Both consume the pending state. Cancellation or replacement clears the old timer.
+- After reconciling from disk, a timer or claim proceeds only for the same goal, owner and generation. The budget stop checks the generation again at the write.
+- Run tracking remains separate: `inRun`, `declared`, `runGoalId` and `denied`. A denial blocks tool calls until `begin()`; `settled()` never schedules after a denial or focus change during the run.
 - **F-09 (P3, catalogued)** Phase edges are written in about fifteen places (`s.phase = ...`) and the run state is spread over five fields, so combinations such as `declared` outside a run are representable. The code is covered by `tests/goal-scheduler.test.ts` and `tests/e2e/goal-scheduler-sdk.test.ts` and no incorrect combination was found, so it was not refactored here; the safe follow-up is one `run: idle | running{goalId,declared} | denied` field read by `settled()`.
 
 ## 4. Continuation dispatch (`GoalRuntime`)
