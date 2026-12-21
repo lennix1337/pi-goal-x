@@ -8,12 +8,17 @@ import { budgetReached } from "./goal-accounting.ts";
 import { loadGoalSettings, invalidateGoalSettingsCache } from "./goal-settings.ts";
 import { newGoalScheduler, schedulerSummary, type GoalContinuation, type GoalSchedulerState } from "./goal-scheduler-state.ts";
 
+type WakeIdentity = { goalId: string; generation: string };
+type WakeTimer = ReturnType<typeof setTimeout>;
+type PendingWake = WakeIdentity & ({ kind: "waiting"; timer: WakeTimer } | { kind: "armed" });
+type WakeState = { kind: "idle" } | PendingWake;
+type WakeEvent = PendingWake | { kind: "cancel" } | { kind: "elapsed"; timer: WakeTimer } | { kind: "claim" };
+
 /** Scheduling intent is durable; timers only arrange an opportunity to claim it. */
 export class GoalScheduler {
-	private timer: ReturnType<typeof setTimeout> | undefined;
+	private wake: WakeState = { kind: "idle" };
 	private ctx: ExtensionContext | undefined;
 	private inRun = false;
-	private armedGeneration: string | undefined;
 	private declared = false;
 	private runGoalId: string | undefined;
 	private denied = false;
@@ -61,15 +66,25 @@ export class GoalScheduler {
 			ctx.ui.notify(`Goal scheduling stopped: ${error instanceof Error ? error.message : String(error)}`, "warning");
 		}
 	}
-	cancelTimer(): void {
-		if (this.timer !== undefined) clearTimeout(this.timer);
-		this.timer = undefined;
-		this.armedGeneration = undefined;
+	private transitionWake(event: WakeEvent): WakeState | undefined {
+		const current = this.wake;
+		if (event.kind === "elapsed" && (current.kind !== "waiting" || current.timer !== event.timer)) return;
+		if (event.kind === "claim" && current.kind !== "armed") return;
+		if (current.kind === "waiting" && event.kind !== "elapsed") clearTimeout(current.timer);
+		this.wake = event.kind === "waiting" || event.kind === "armed" ? event : { kind: "idle" };
+		return current;
 	}
-	private later(ctx: ExtensionContext, delay: number, fn: () => void): void {
-		this.cancelTimer();
-		this.timer = setTimeout(() => { this.timer = undefined; this.safe(ctx, fn); }, Math.min(2_147_483_647, Math.max(0, delay)));
-		this.timer.unref?.();
+	private goalForWake(ctx: ExtensionContext, wake: WakeIdentity): GoalRecord | undefined {
+		const goal = this.core.state.goal;
+		if (goal?.id === wake.goalId && goal.scheduler?.generation === wake.generation && goal.scheduler.owner === this.owner(ctx)) return goal;
+	}
+	cancelTimer(): void { this.transitionWake({ kind: "cancel" }); }
+	private later(ctx: ExtensionContext, delay: number, wake: WakeIdentity): void {
+		const timer = setTimeout(() => {
+			if (this.transitionWake({ kind: "elapsed", timer })) this.scheduleWake(ctx, wake);
+		}, Math.min(2_147_483_647, Math.max(0, delay)));
+		timer.unref?.();
+		this.transitionWake({ kind: "waiting", ...wake, timer });
 	}
 	private pause(ctx: ExtensionContext, reason: string): void {
 		this.cancelTimer();
@@ -83,7 +98,7 @@ export class GoalScheduler {
 		ctx.ui.notify(reason, "warning");
 	}
 	/** Token budget exhausted: the shared core transition, then the scheduler timer is dropped. */
-	private budgetLimited(ctx: ExtensionContext, expectedGeneration?: string): void {
+	private budgetLimited(ctx: ExtensionContext, expectedGeneration: string): void {
 		const goal = this.core.state.goal;
 		if (goal?.scheduler && goal.scheduler.owner !== this.owner(ctx)) throw new Error("Scheduling ownership changed; no budget stop was applied.");
 		const error = this.core.goalService.flushForAudit(ctx);
@@ -282,19 +297,21 @@ export class GoalScheduler {
 			if (!this.inRun) this.schedule(ctx);
 		});
 	}
-	schedule(ctx: ExtensionContext): void {
+	schedule(ctx: ExtensionContext): void { this.scheduleWake(ctx); }
+	private scheduleWake(ctx: ExtensionContext, expected?: WakeIdentity): void {
 		if (this.inRun) return;
 		invalidateGoalSettingsCache();
 		this.safe(ctx, () => {
 			this.core.reconcileFocusedGoalFromDisk(ctx);
-			const g = this.core.state.goal;
+			const g = expected ? this.goalForWake(ctx, expected) : this.core.state.goal;
 			if (!g || g.status !== "active" || !g.autoContinue || !g.scheduler) return;
 			let s = this.state(ctx, g);
 			if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) {
 				s = this.update(ctx, state => this.implicitReady(state)).scheduler!;
 			}
-			if (!["ready", "waiting"].includes(s.phase)) return;
-			if (budgetReached(g)) { this.budgetLimited(ctx); return; }
+			if (s.phase !== "ready" && s.phase !== "waiting") return;
+			const wake = { goalId: g.id, generation: s.generation };
+			if (budgetReached(g)) { this.budgetLimited(ctx, wake.generation); return; }
 			if (!this.available(ctx, s)) { this.pause(ctx, this.allowanceReason(ctx)); return; }
 			if (s.wait && Date.now() >= s.wait.deadline) { this.pause(ctx, "Wait deadline reached."); return; }
 			if (s.phase === "waiting" && s.wait) {
@@ -302,31 +319,29 @@ export class GoalScheduler {
 				if (!s.wait.signalled && s.wait.remainingChecks === 0) { this.pause(ctx, "Wait check allowance exhausted."); return; }
 				if (!s.wait.signalled && (s.wait.nextCheckAt === undefined || s.wait.nextCheckAt > Date.now())) {
 					const due = Math.min(s.wait.deadline, s.wait.nextCheckAt ?? Infinity);
-					this.later(ctx, due - Date.now(), () => this.schedule(ctx)); return;
+					this.later(ctx, due - Date.now(), wake); return;
 				}
 			}
-			this.cancelTimer();
-			this.armedGeneration = s.generation;
+			this.transitionWake({ kind: "armed", ...wake });
 			this.core.runtime.queueContinuation(ctx, g, true);
 		});
 	}
 	claim(ctx: ExtensionContext): Record<string, unknown> | null {
-		const generation = this.armedGeneration;
-		if (!generation) return null;
-		this.armedGeneration = undefined;
+		const wake = this.transitionWake({ kind: "claim" });
+		if (wake?.kind !== "armed") return null;
+		const { goalId, generation } = wake;
 		invalidateGoalSettingsCache();
-		let exhausted = false;
-		this.safe(ctx, () => {
-			this.core.reconcileFocusedGoalFromDisk(ctx);
-			const current = this.core.state.goal;
-			exhausted = current?.status === "active" && current.autoContinue && budgetReached(current);
-			if (exhausted) this.budgetLimited(ctx, generation);
-		});
-		if (exhausted) return null;
 		try {
+			this.core.reconcileFocusedGoalFromDisk(ctx);
+			const current = this.goalForWake(ctx, wake);
+			if (!current) return null;
+			if (current.status === "active" && current.autoContinue && budgetReached(current)) {
+				this.safe(ctx, () => this.budgetLimited(ctx, generation));
+				return null;
+			}
 			let result: Record<string, unknown> | null = null;
 			this.update(ctx, (s, g) => {
-				if (s.generation !== generation) throw new Error("Scheduling generation changed.");
+				if (g.id !== goalId || s.generation !== generation) throw new Error("Scheduling generation changed.");
 				if (g.status !== "active" || !g.autoContinue || budgetReached(g) || !this.available(ctx, s, g)) throw new Error(this.allowanceReason(ctx));
 				if (s.wait && Date.now() >= s.wait.deadline) throw new Error("Wait deadline reached.");
 				if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) this.implicitReady(s);
@@ -344,10 +359,9 @@ export class GoalScheduler {
 			});
 			return result;
 		} catch (error) {
-			const current = this.core.state.goal?.scheduler;
-			if (current && (current.owner !== this.owner(ctx) || current.generation !== generation)) return null;
-			const goal = this.core.state.goal;
-			if (goal?.status === "active" && goal.autoContinue && budgetReached(goal)) { this.safe(ctx, () => this.budgetLimited(ctx, generation)); return null; }
+			const goal = this.goalForWake(ctx, wake);
+			if (!goal) return null;
+			if (goal.status === "active" && goal.autoContinue && budgetReached(goal)) { this.safe(ctx, () => this.budgetLimited(ctx, generation)); return null; }
 			this.safe(ctx, () => this.pause(ctx, `Goal wake stopped: ${error instanceof Error ? error.message : String(error)}`));
 			return null;
 		}
