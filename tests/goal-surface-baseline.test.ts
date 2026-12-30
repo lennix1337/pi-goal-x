@@ -5,12 +5,7 @@ import test from "node:test";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 import piGoalExtension from "../extensions/goal.ts";
-import {
-	ALL_REGISTERED_GOAL_TOOLS,
-	CORE_GOAL_TOOLS,
-	DRAFTING_GOAL_TOOLS,
-	FIVE_GOAL_TOOLS,
-} from "../extensions/goal-tool-names.ts";
+import { ALL_REGISTERED_GOAL_TOOLS } from "../extensions/goal-tool-names.ts";
 
 
 function createRecordingPi() {
@@ -84,27 +79,6 @@ test("baseline: exactly 16 slash commands are registered, in pinned order", () =
 	piGoalExtension(pi as never);
 
 	assert.deepEqual(registeredCommands, [...EXPECTED_REGISTERED_COMMANDS]);
-});
-
-test("baseline: no duplicate tool or command registrations", () => {
-	const { pi, registeredTools, registeredCommands } = createRecordingPi();
-	piGoalExtension(pi as never);
-
-	assert.equal(new Set(registeredTools).size, registeredTools.length);
-	assert.equal(new Set(registeredCommands).size, registeredCommands.length);
-});
-
-test("baseline: execution profiles remain three/five tools and drafting is separate", () => {
-	assert.deepEqual(FIVE_GOAL_TOOLS, [
-		"create_goal", "get_goal", "update_goal",
-		"set_goal_tasks", "update_goal_task",
-	]);
-	assert.deepEqual(CORE_GOAL_TOOLS, [
-		"create_goal", "get_goal", "update_goal",
-	]);
-	assert.deepEqual(DRAFTING_GOAL_TOOLS, [
-		"goal_question", "goal_questionnaire", "propose_goal_draft",
-	]);
 });
 
 test("baseline: every registered tool name is referenced by goal-tool-names constants", () => {

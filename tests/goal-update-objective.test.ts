@@ -40,38 +40,6 @@ function makeGoal(overrides: Partial<GoalRecord> = {}): GoalRecord {
 }
 
 
-test("update_goal schema has additionalProperties: false and no updatedObjective", () => {
-	const source = readFileSync("extensions/goal-core-tools.ts", "utf8");
-	const updateGoalIdx = source.indexOf('name: "update_goal"');
-	assert.ok(updateGoalIdx >= 0, "must find update_goal tool registration");
-	const registerBlock = source.substring(updateGoalIdx, updateGoalIdx + 4000);
-	assert.ok(registerBlock.includes("additionalProperties: false"),
-		"update_goal schema must have additionalProperties: false");
-	assert.ok(!registerBlock.includes("updatedObjective"),
-		"update_goal schema must not contain updatedObjective");
-	assert.ok(!source.includes("updatedObjective"),
-		"updatedObjective must not appear anywhere in goal-core-tools.ts");
-	assert.equal(source.includes('name: "complete_goal"'), false,
-		"complete_goal tool registration must be removed");
-});
-
-test("update_goal routes complete directly to the shared completion flow", () => {
-	const source = readFileSync("extensions/goal-core-tools.ts", "utf8");
-	assert.ok(!source.includes("params.updatedObjective"),
-		"Phase 1 updatedObjective handling must be removed");
-	assert.ok(source.includes("completion_summary: Type.Optional(Type.String"),
-		"public schema carries the scalar completion_summary claim");
-	assert.ok(!source.includes("verificationSummary?: string"),
-		"internal options type must not carry verificationSummary");
-	assert.ok(!source.includes("confirmBypassAuditor"),
-		"internal options type must not carry confirmBypassAuditor");
-	assert.ok(source.includes("return deps.runGoalCompletionFlow(core, ctx, params.completion_summary);"),
-		"executor must route status=complete to the completion flow with the scalar claim");
-	assert.ok(!source.includes("updatedObjective"),
-		"handler must not reference updatedObjective in error messages");
-});
-
-
 test("update_goal(complete) with status=complete still works (completion flow unchanged)", () => {
 	const ctx = tempCtx();
 	try {

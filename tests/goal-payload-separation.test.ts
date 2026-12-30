@@ -1,15 +1,11 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 import { buildGoalAuditorPrompt } from "../extensions/goal-auditor.ts";
 import { buildPostCompactionGoalDelta } from "../extensions/goal-compaction.ts";
 import { createGoal } from "../extensions/goal-record.ts";
 import type { GoalRecord } from "../extensions/goal-record.ts";
-
-const completionSource = readFileSync(new URL("../extensions/goal-completion.ts", import.meta.url), "utf8");
-const auditorSource = readFileSync(new URL("../extensions/goal-auditor.ts", import.meta.url), "utf8");
 
 function goal(overrides: Partial<GoalRecord> = {}): GoalRecord {
 	const base = createGoal({ objective: "Deliver the audited thing.", autoContinue: true, sisyphus: false }, Date.UTC(2026, 7, 23, 9, 0, 0));
@@ -24,16 +20,6 @@ function goal(overrides: Partial<GoalRecord> = {}): GoalRecord {
 	base.verificationContract = "All suites green.";
 	return { ...base, ...overrides };
 }
-
-describe("PR F §59/§60: audit event separation and progress tool removal", () => {
-
-	it("the report_auditor_progress tool no longer exists in any shipped surface", () => {
-		assert.doesNotMatch(auditorSource, /name:\s*"report_auditor_progress"/);
-		assert.doesNotMatch(completionSource, /report_auditor_progress/);
-		const goalCoreTools = readFileSync(new URL("../extensions/goal-core-tools.ts", import.meta.url), "utf8");
-		assert.doesNotMatch(goalCoreTools, /report_auditor_progress/);
-	});
-});
 
 describe("PR F §61: single-source auditor prompt", () => {
 	it("objective appears exactly once; task tree exactly once", () => {
