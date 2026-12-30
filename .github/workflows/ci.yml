@@ -56,12 +56,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Install dependencies
+        uses: ./.github/actions/install
         with:
           node-version: 24
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
       - name: Ranking updater tests
         run: python3 -B scripts/test-update-ranking.py
       - name: Publication workflow tests
@@ -70,8 +68,8 @@ jobs:
         run: npm run check
       - name: Lint
         run: npm run lint
-      - name: Full test suite
-        run: npm run test:all
+      - name: Unit and integration tests
+        run: npm run test:unit && npm run test:integration
       - name: Guard mutation checks
         run: npm run mutations
       - name: Package dry run
@@ -83,6 +81,32 @@ jobs:
           npm run context:gate
           npm run context:provider-check
           node --experimental-strip-types experiments/context/retention-check.mjs
+
+  # Real pi processes and real back-off waits; with the unit and integration tests above this is all of `npm run test:all`.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        uses: ./.github/actions/install
+        with:
+          node-version: 24
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+  # Alone on its machine, so that nothing else weighs on what it measures.
+  benchmark:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        uses: ./.github/actions/install
+        with:
+          node-version: 24
       - name: Check out benchmark base
         uses: actions/checkout@v4
         with:
@@ -117,11 +141,10 @@ jobs:
             node: 24
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Install dependencies
+        uses: ./.github/actions/install
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
       - name: Install declared host boundary
         run: npm install --no-save --package-lock=false @earendil-works/pi-ai@${{ matrix.sdk }} @earendil-works/pi-coding-agent@${{ matrix.sdk }} @earendil-works/pi-tui@${{ matrix.sdk }}
       - run: npm run check
@@ -133,7 +156,7 @@ jobs:
   # The one check branch protection requires: green when every job this change needed passed.
   ci-ok:
     if: always()
-    needs: [changes, validate, compatibility]
+    needs: [changes, validate, e2e, benchmark, compatibility]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

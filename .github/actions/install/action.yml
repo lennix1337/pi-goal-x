@@ -1,0 +1,27 @@
+name: Install dependencies
+description: Node and the locked dependencies; the installed tree is kept per lockfile, since unpacking it is what takes the time.
+inputs:
+  node-version:
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      id: node
+      with:
+        node-version: ${{ inputs.node-version }}
+    # package.json is in the key because `npm ci` also fails when it disagrees with the lockfile.
+    - uses: actions/cache/restore@v4
+      id: tree
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'package-lock.json') }}
+    - if: steps.tree.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci
+    # Saved here and not at the end of the job: compatibility jobs change the tree afterwards.
+    - if: steps.tree.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: node_modules
+        key: ${{ steps.tree.outputs.cache-primary-key }}
