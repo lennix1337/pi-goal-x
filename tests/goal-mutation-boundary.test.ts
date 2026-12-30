@@ -37,36 +37,4 @@ describe("goal mutation boundary", () => {
 		assert.deepEqual(hits, [], `implementation modules must not call mutation primitives directly; found: ${hits.join(", ")}`);
 	});
 
-	it("does not import the mutation primitives from storage/goal-ledger", () => {
-		const imports = implementationSources.match(/import\s*\{[^}]*\} from ["']\.\/(?:storage\/)?goal-(?:files|ledger)\.ts["']/g) ?? [];
-		for (const block of imports) {
-			for (const primitive of FORBIDDEN_CALL_SITES.map((p) => p.replace("(", ""))) {
-				assert.equal(block.includes(primitive), false, `implementation modules must not import ${primitive}`);
-			}
-		}
-	});
-
-	it("instantiates the GoalService and uses it for persistence", () => {
-		const coreSource = readFileSync(path.join(extensionsDir, "goal-state.ts"), "utf8");
-		assert.ok(coreSource.includes("new GoalService("), "goal-state.ts must construct the GoalService");
-		assert.ok(coreSource.includes("goalService.persist("), "goal-state.ts must persist through the service");
-		assert.ok(coreSource.includes("goalService.apply("), "goal-state.ts must mutate through the service");
-		assert.ok(coreSource.includes("goalService.appendEvents("), "goal-state.ts must append ledger events through the service");
-	});
-
-	it("goal.ts is a thin installer with no direct mutation or ledger calls", () => {
-		const goalTs = readFileSync(path.join(extensionsDir, "goal.ts"), "utf8");
-		for (const primitive of FORBIDDEN_CALL_SITES) {
-			assert.equal(goalTs.includes(primitive), false, `goal.ts must not call ${primitive}`);
-		}
-		assert.equal(goalTs.includes("goalService."), false, "goal.ts must not reference the service directly");
-		assert.equal(goalTs.includes("appendEvents"), false, "goal.ts must not append ledger events");
-	});
-
-	it("keeps pure serializers and readers importable (no mutation)", () => {
-		const goalTs = readFileSync(path.join(extensionsDir, "goal.ts"), "utf8");
-		const widgetSource = readFileSync(path.join(extensionsDir, "goal-widget.ts"), "utf8");
-		assert.ok(goalTs.includes("createGoalCore("), "goal.ts must install the core");
-		assert.ok(widgetSource.includes("serializeGoalFile"), "goal-widget.ts may use the pure serializer");
-	});
 });

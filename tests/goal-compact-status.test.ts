@@ -94,6 +94,7 @@ test("unfocused with a single open goal uses the singular", async (t) => {
 test("focused running goal: title cut at 40, progress in the status, widget capped at one line", async (t) => {
 	const goal = runningGoalWithTasks();
 	goal.objective = "Ship the invoice exporter with every currency supported by the finance team";
+	const interval = t.mock.method(globalThis, "setInterval");
 	const h = harness(t, { goals: [goal], focus: goal.id });
 	await h.core.loadState(h.ctx);
 	h.core.updateUI(h.ctx);
@@ -105,6 +106,7 @@ test("focused running goal: title cut at 40, progress in the status, widget capp
 	assert.equal(lines.length, 1);
 	assert.match(lines[0]!, /Write the exporter/);
 	assert.deepEqual(statusEvents(h).at(-1), { text, focused: true, open: 1 });
+	assert.equal(interval.mock.callCount(), 0, "the status follows state changes, never a periodic refresh");
 });
 
 test("focused running goal with nothing extra to say has no widget", async (t) => {

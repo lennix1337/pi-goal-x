@@ -29,12 +29,13 @@ function createHarness(options: HarnessOptions) {
 	const handlers = new Map<string, Function>();
 	const commands = new Map<string, any>();
 	const tools = new Map<string, ToolDefinition>();
+	const appendedEntries: string[] = [];
 	let activeTools = ["read", "bash", "edit", "write"];
 	const pi = {
 		registerTool: (def: ToolDefinition) => { tools.set(def.name, def); },
 		registerCommand: (name: string, def: any) => { commands.set(name, def); },
 		on: (event: string, handler: Function) => { handlers.set(event, handler); },
-		appendEntry: () => {},
+		appendEntry: (customType: string) => { appendedEntries.push(customType); },
 		registerMessageRenderer: () => {},
 		events: { on: () => () => {}, emit: () => {} },
 		sendMessage: (message: any, opts?: any) => { options.onSendMessage?.(message, opts); },
@@ -71,6 +72,7 @@ function createHarness(options: HarnessOptions) {
 		commands,
 		tools,
 		ctx,
+		appendedEntries,
 		get activeTools() { return [...activeTools]; },
 		get core() { return (pi as unknown as { _goalCore: any })._goalCore; },
 	};
@@ -339,15 +341,17 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 test("update_goal(complete) with a rejection keeps the goal open with feedback", async () => {
 	const f = makeFixture();
 	const disapproved = { approved: false, disapproved: true, output: "Missing requirement\n<disapproved/>", model: "mock" };
+	let auditArgs: any = null;
 	try {
 		const h = createHarness({
 			cwd: f.cwd,
 			sessionEntries: f.sessionEntries,
-			runCompletionAuditor: async () => disapproved,
+			runCompletionAuditor: async (args: any) => { auditArgs = args; return disapproved; },
 		});
 		await start(h);
 		const update = h.tools.get("update_goal")!;
-		const result = await (update.execute as any)("update-2", { status: "complete" }, undefined, undefined, h.ctx);
+		const result = await (update.execute as any)("update-2", { status: "complete", completion_summary: "I claim it is done." }, undefined, undefined, h.ctx);
+		assert.equal(auditArgs.completionSummary, "I claim it is done.", "the claim reaches the auditor");
 		const text = result.content?.[0]?.text ?? "";
 		assert.ok(text.includes("Goal audit rejected"), "rejection feedback returned");
 		assert.notEqual(result.isError, true, "audit rejection is a legitimate outcome");
@@ -357,6 +361,8 @@ test("update_goal(complete) with a rejection keeps the goal open with feedback",
 		assert.deepEqual(h.core.auditResult?.verdict, "disapproved", "rejection sets the result card verdict");
 		h.core.clearAuditResult();
 		assert.equal(h.core.auditResult, null, "clearAuditResult restores the normal dashboard state");
+		h.core.persist(h.ctx);
+		assert.ok(!h.appendedEntries.includes(STATE_ENTRY), "saving a goal never copies the full state into the session");
 	} finally {
 		f.cleanup();
 	}
@@ -745,6 +751,7 @@ test("update_goal handler validation and rejected-mutation failures are native e
 		await start(h);
 		const update = h.tools.get("update_goal")!;
 		const call = (params: Record<string, unknown>) => (update.execute as any)("u-axi", params, undefined, undefined, h.ctx);
+		assert.equal((update.parameters as { additionalProperties?: boolean }).additionalProperties, false, "the host refuses unknown fields");
 		assert.equal((await call({})).isError, true, "no lifecycle field");
 		assert.equal((await call({ status: "complete", continuation: { kind: "ready" } })).isError, true, "mixed fields");
 		assert.equal((await call({ status: "blocked" })).isError, true, "blocked requires reason");

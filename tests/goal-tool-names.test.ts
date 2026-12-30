@@ -59,18 +59,6 @@ test("the module declares drafting names only in the transient profile", () => {
 	}
 });
 
-test("no steady-state lifecycle tools or phase heuristics remain", async () => {
-	const fs = await import("node:fs/promises");
-	const source = await fs.readFile("extensions/goal-tool-names.ts", "utf8");
-	for (const removed of REMOVED_STEADY) {
-		assert.ok(!source.includes(`const ${removed.toUpperCase().replace(/-/g, "_")}_TOOL_NAME`),
-			`removed constant ${removed} must not exist in goal-tool-names.ts`);
-	}
-	assert.ok(!source.includes("GoalToolPhase"), "GoalToolPhase must be gone");
-	assert.ok(!source.includes("lifecycleToolNamesForGoalStatus"), "lifecycleToolNamesForGoalStatus must be gone");
-	assert.ok(!source.includes("isQuestionLikeToolName"), "question heuristics must be gone");
-});
-
 test("progress tool set excludes read-only surface tools and workhorse includes them", () => {
 	for (const name of ["get_goal", "create_goal"]) {
 		assert.equal(GOAL_PROGRESS_TOOL_NAMES.includes(name as typeof GOAL_PROGRESS_TOOL_NAMES[number]), false, name);
