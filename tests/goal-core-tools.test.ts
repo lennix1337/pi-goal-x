@@ -361,7 +361,9 @@ test("update_goal(complete) with a rejection keeps the goal open with feedback",
 		assert.deepEqual(h.core.auditResult?.verdict, "disapproved", "rejection sets the result card verdict");
 		h.core.clearAuditResult();
 		assert.equal(h.core.auditResult, null, "clearAuditResult restores the normal dashboard state");
+		h.core.state.goal = { ...h.core.state.goal, usage: { ...h.core.state.goal.usage, tokensUsed: 4321 } };
 		h.core.persist(h.ctx);
+		assert.equal(parseGoalFile(path.join(f.cwd, ".pi", "goals", activeGoalFiles(f.cwd)[0]!))?.usage.tokensUsed, 4321, "the spent tokens reach the goal file");
 		assert.ok(!h.appendedEntries.includes(STATE_ENTRY), "saving a goal never copies the full state into the session");
 	} finally {
 		f.cleanup();
